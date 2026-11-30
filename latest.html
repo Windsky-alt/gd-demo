@@ -9838,7 +9838,7 @@ const overviewSpecs=[
  ['landDesign','设计占地面积（㎡）','sourceArea'],['landActual','实际占地面积（㎡）','area',true],
  ['investmentDesign','设计总投资（万元）','sourceMoney'],['investmentActual','实际总投资（万元）','money',true],
  ['capacityName','能力（效益）名称','text'],['capacityDesign','新增生产能力（设计）','text'],['capacityActual','新增生产能力（实际）','text'],
- ['planStart','设计开工日期','sourceDate'],['planFinish','设计完工日期','sourceDate'],['start','实际开工日期','date',true],['finish','实际完工日期','date',true],
+ ['planStart','设计开工日期','sourceDate'],['planFinish','设计完工日期','sourceDate'],['start','实际开工日期','sourceDate'],['finish','实际完工日期','sourceDate'],
  ...expenditure.flatMap(([key,label])=>[[key+'Approved',label+'／概算批准金额（万元）','money',true],[key+'Actual',label+'／实际完成金额（万元）','money',false,true]]),
  ['expenseApprovedTotal','基建支出概算批准金额合计（万元）','computed'],['expenseActualTotal','基建支出实际完成金额合计（万元）','computed'],
  ['expenseNote','基建支出备注','note'],['submittedAt','提交时间','computed'],
@@ -9915,7 +9915,7 @@ function renderOverview(){
   <div class="fa-grid">${field('projectCode','项目编号',{value:p.id,readonly:true})}${field('projectName','建设项目（单项工程）名称',{value:p.name,readonly:true})}${overviewField('address')}${overviewField('designUnit')}${overviewField('contractor')}${overviewField('approvalRef')}</div>
   <h3>占地面积与总投资</h3><div class="fa-grid fa-overview-four">${overviewField('landDesign')}${overviewField('landActual')}${overviewField('investmentDesign')}${overviewField('investmentActual',null,actualInvestmentValue(draft))}</div>
   <h3>新增生产能力</h3><div class="fa-grid">${overviewField('capacityName')}${overviewField('capacityDesign','设计')}${overviewField('capacityActual','实际')}</div>
-  <h3>建设起止时间</h3><div class="fa-grid fa-overview-four">${overviewField('planStart')}${overviewField('planFinish')}${overviewField('start')}${overviewField('finish')}</div>
+  <h3>建设起止时间</h3>${detail?'':'<p class="fa-muted">设计开工／完工日期与实际开工／完工日期均由系统自动带出，只读不可修改；实际日期取自竣工验收数据。</p>'}<div class="fa-grid fa-overview-four">${overviewField('planStart')}${overviewField('planFinish')}${overviewField('start')}${overviewField('finish')}</div>
   <h3>基建支出</h3>${detail?'':'<p class="fa-muted">各项概算批准金额必填，无金额填 0。实际完成金额至少填写一项，无金额可填 0，合计允许为 0。</p>'}${expenditureMarkup()}${overviewField('expenseNote')}
   <h3>${requiredMark(true)}完成主要工程量</h3>${detail?'':'<p class="fa-muted">至少填写一行工程量明细。</p>'}${quantityMarkup(detail)}
   <h3>${requiredMark(true)}尾工工程</h3>${detail?'':'<p class="fa-muted">至少填写一行。没有尾工时，在“单项工程项目、内容”填写“无尾工”。</p>'}${linesMarkup('tails',tailsSpec,'尾工工程')}
@@ -9954,6 +9954,9 @@ function overviewIssues(r,importing=false){
   if(type==='area'&&cents(text)===null)errors.push(label+'须为非负数，最多两位小数');
  };
  for(const [key,label,type,required,requiredOnImport] of overviewSpecs)if(type!=='computed'&&!isOverviewSource(type))check(r[key],label,type,required||(importing&&requiredOnImport));
+ check(r.start,'实际开工日期','date',false);check(r.finish,'实际完工日期','date',false);
+ if(!String(r.start??'').trim())errors.push('实际开工日期缺少来源数据，请先在竣工验收或项目主数据中维护开工日期');
+ if(!String(r.finish??'').trim())errors.push('实际完工日期缺少来源数据，请先在竣工验收或项目主数据中维护完工日期');
  for(const [start,end,title] of [[r.planStart,r.planFinish,'设计'],[r.start,r.finish,'实际']])if(start&&end&&start>end)errors.push(title+'开工日期不得晚于完工日期');
  for(const kind of ['Approved','Actual']){
   const label=kind==='Approved'?'概算批准':'实际完成';
@@ -10104,7 +10107,7 @@ function packageInstructions(template){
   ['项目','说明'],
   ['包结构','将决算表单.xlsx 和附件目录放在同一个 ZIP 中。可放入多份“决算表单-任意名称.xlsx”。'],
   [template?importSheet:exportSheet,'每个项目填一行，项目编号须与系统一致。其他灰色列以系统资料为准，表格中填入的值会被忽略。红色星号标记必填列。只导入部分项目时，请删除主表中不导入的项目行。'],
-  ['实际数据','实际占地面积、实际总投资、实际开工日期和实际完工日期须填写。实际总投资须大于 0。'],
+  ['实际数据','实际占地面积、实际总投资须填写；实际开工日期与实际完工日期由系统从竣工验收／项目主数据自动带出，只读不可改。实际总投资须大于 0。'],
   ['基建支出','各项概算批准金额和实际完成金额均必填，无金额填 0，基建支出合计允许为 0。项目建设管理费计入待摊投资。'],
   ['完成主要工程量','每个项目至少填写一行，按项目编号关联。可为同一个项目添加多行。'],
   ['尾工工程','每个项目至少填写一行。没有尾工时，在“单项工程项目、内容”填“无尾工”。'],
