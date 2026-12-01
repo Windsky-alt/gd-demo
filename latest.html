@@ -5649,7 +5649,16 @@ if(new URLSearchParams(location.search).get('page')==='meeting')showMeeting();
     frameLoaded=true;
     try{
       const html=new TextDecoder().decode(Uint8Array.from(atob(B64),c=>c.charCodeAt(0)));
-      frame.srcdoc=html.replace(/<\/head>/i,'<style>'+".topbar{display:none!important}.rail{display:none!important}.subnav{display:none!important}.main>.tabs{display:none!important}html,body{height:100%!important;margin:0!important;min-width:0!important}body{background:#f4f6fa!important}.app{display:block!important;height:100%!important;min-height:0!important}.main{display:flex!important;flex-direction:column!important;height:100%!important;min-width:0!important}.content{flex:1 1 auto!important;min-height:0!important;overflow:auto!important;padding:16px!important}"+'</style></head>');
+      const attendanceAnchor="  rail.addEventListener('click',show);$('menuGeneralDashboard')";
+      const attendanceBridge=`  window.wrsWorkbenchAttendance=date=>{
+    refreshSources();
+    return projects().map(project=>({name:project.name,count:sum(staffCounts(project,date)),demo:!sources.attendance.some(record=>record.projectCode===project.code)}));
+  };
+`;
+      const embedded=html.replace(attendanceAnchor,attendanceBridge+attendanceAnchor)
+        .replace('if(!date||date>today)return Array(5).fill(0);const actual=sources.attendance','if(!date)return Array(5).fill(0);const actual=sources.attendance')
+        .replace("if(!date.startsWith('2026-')||project.staffTodayOnly", "if(date>today||!date.startsWith('2026-')||project.staffTodayOnly");
+      frame.srcdoc=embedded.replace(/<\/head>/i,'<style>'+".topbar{display:none!important}.rail{display:none!important}.subnav{display:none!important}.main>.tabs{display:none!important}html,body{height:100%!important;margin:0!important;min-width:0!important}body{background:#f4f6fa!important}.app{display:block!important;height:100%!important;min-height:0!important}.main{display:flex!important;flex-direction:column!important;height:100%!important;min-width:0!important}.content{flex:1 1 auto!important;min-height:0!important;overflow:auto!important;padding:16px!important}"+'</style></head>');
     }catch(err){
       section.innerHTML='<div style="padding:40px;color:#c0392b">项目申报原型载入失败：'+((err&&err.message)||err)+'</div>';
     }
@@ -5841,13 +5850,14 @@ if(new URLSearchParams(location.search).get('page')==='meeting')showMeeting();
     (function step(){
       if(token!==routeToken)return;
       const doc=frame.contentDocument;
-      if(!doc||!doc.getElementById('railProject')){
+      if(!doc||!doc.getElementById('railProject')||(cfg.rail&&!doc.querySelector(cfg.rail))){
         if(++attempts>80)return;
         setTimeout(step,100);
         return;
       }
       try{
         if(cfg.bureauOnly&&orgState.role!=='bureau')applyOrg('bureau');
+        if(cfg.module==='supplementary')doc.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());
         const rail=cfg.rail?doc.querySelector(cfg.rail):null;
         if(rail)rail.click();
         if(cfg.menu){
@@ -5900,6 +5910,10 @@ if(new URLSearchParams(location.search).get('page')==='meeting')showMeeting();
     if(item)item.addEventListener('click',leaveEmbed);
   });
 
+  window.wrsOpenSupplementaryView=(id,config)=>{
+    views[id]={...config,module:'supplementary'};
+    showEmbed(id);
+  };
   /* ================= 9. 与原有模块切换联动 ================= */
   const previousSetModule=setModule;
   setModule=function(m){
@@ -7912,11 +7926,12 @@ renderTransferFormPage=function(){let html=archiveOriginalForm();html=html.repla
 submitTransferForm=async function(){const form=document.querySelector('#nm-transfer-form');if(!form||!form.reportValidity())return;const fd=new FormData(form),content=String(fd.get('content')||'').trim();if(!content)throw Error('请填写移交说明');const t=transferFormState.id?archiveRecord(transferFormState.id):null;if(t?.archiveSync?.batches?.length)throw Error('已发起同步的记录不可修改移交范围');const assets=transferAssets().filter(a=>transferSelection.has(a.id));if(!assets.length)throw Error('请至少选择一份尚未同步的资料');const items=assets.map(a=>{const dir=assetDir(assetPrimaryDirId(a));return {...clone(a),directoryName:dir?.name||'',dirPath:dir?assetDirPathNames(dir.id):['未关联目录'],first:!data.transfers.some(x=>x.id!==t?.id&&x.project===project&&(x.assetIds||[]).includes(a.id))}});const at=stamp(),value={target:'档案系统',content,assetIds:items.map(a=>a.id),items,dirIds:[...new Set(items.map(a=>a.dir).filter(Boolean))],submittedAt:at,updatedAt:at};if(t)Object.assign(t,value);else{const record={id:uid('transfer'),project,...value,creator:actorName(),createdAt:at};record.archiveCode=archiveCode(record);data.transfers.push(record)}transferFormState=null;transferSelection.clear();persist('移交记录已提交，请在操作栏点击“同步”。')};
 function archiveHint(){return '<div class="ar-hint">档案系统对接预览：当前为同步演示，未连接真实档案系统。正式同步需配置接口地址、台站编码、文件库与分类映射。</div>'}
 function archiveCategoryOf(a){const p=transferItemPath(a);return (p&&p[0])||a.directoryName||'未关联目录'}
+function archivePendingCount(t){const items=transferRecordItems(t),ok=new Set();for(const b of (t.archiveSync?.batches||[]))if(b.status==='SUCCESS')for(const k of (b.versionKeys||[]))ok.add(k);return items.filter(a=>!ok.has(archiveVersion(a))).length}
 function archiveBatchRows(t,bs){const all=transferRecordItems(t),cats=[];for(const a of all){const c=archiveCategoryOf(a);if(!cats.includes(c))cats.push(c)}const rows=[];for(const b of bs){const dir=String(b.directory||'');if(!dir||dir==='未关联目录'||dir.includes(' / ')){cats.forEach((c,i)=>{const ids=new Set(all.filter(a=>archiveCategoryOf(a)===c).map(a=>a.id));const n=(b.assetIds||[]).filter(id=>ids.has(id)).length||ids.size;rows.push({batch:b,category:c,n,suffix:cats.length>1?'-'+(i+1):''})})}else{rows.push({batch:b,category:dir,n:(b.assetIds||[]).length,suffix:''})}}return rows.length?rows:bs.map(b=>({batch:b,category:b.directory||'—',n:(b.assetIds||[]).length,suffix:''}))}
 function archiveSummary(t){const s=t.archiveSync,bs=s?.batches||[];return `<section class="ar-result"><div class="ar-result-head"><h3>同步情况</h3>${archiveStatusMarkup(t)}</div><div class="ar-info"><span>移交编号：${esc(archiveCode(t))}</span><span>提交时间：${esc(t.submittedAt||t.createdAt||'—')}</span><span>完成时间：${esc(s?.completedAt||'—')}</span><span>成功条目：${bs.reduce((n,b)=>n+(b.status==='SUCCESS'?b.entryCount:0),0)} / ${transferRecordItems(t).length}</span></div>${bs.length?table(['目标分类','批次号','接收号','处理状态','条目数','最近查询','处理说明'],archiveBatchRows(t,bs).map(r=>`<tr><td>${esc(r.category)}</td><td>${esc(r.batch.batchNo)}${r.suffix}</td><td>${esc(r.batch.receiptId||'—')}${r.suffix}</td><td>${esc(r.batch.status)}</td><td>${r.batch.status==='SUCCESS'?r.n:0} / ${r.n}</td><td>${esc(r.batch.checkedAt||'—')}</td><td>${esc(r.batch.message|| (r.batch.status==='SUCCESS'?'归档完成（演示）':'等待处理结果'))}</td></tr>`),1050):'<div class="nm-note">尚未发起同步。</div>'}</section>`}
 const archiveOriginalDetail=renderTransferDetailPage;
 renderTransferDetailPage=function(){const t=archiveRecord(transferDetailState.id);let html=archiveOriginalDetail();html=html.replaceAll('计划移交内容','移交说明').replace('记录内已移交','本次选择文件');html=html.replace(/\$\{never\}/,'');html=html.replace(/<label class="nm-field"><span>移交对象<\/span>[\s\S]*?<\/label>/,'<label class="nm-field"><span>移交对象</span><input value="档案系统" readonly></label>');html=html.replace(/<label class="nm-field"><span>移交(?:开始|截止)时间<\/span>[\s\S]*?<\/label>/g,'');return html.replace('<div class="nm-transfer-detail-head">',archiveSummary(t)+'<div class="nm-transfer-detail-head">')};
-renderTransfers=function(){if(transferDetailState)return renderTransferDetailPage();if(transferFormState){const html=renderTransferFormPage();setTimeout(updateTransferSelectionUI,0);return html}const list=data.transfers.filter(t=>t.project===project&&(!archiveQuery||(archiveCode(t)+' '+t.content).includes(archiveQuery))&&(!archiveFilter||archiveStatus(t)===archiveFilter||(archiveFilter==='PROCESSING'&&archiveStatus(t)==='RECEIVED'))&&(!archiveFrom||(t.submittedAt||t.createdAt||'').slice(0,10)>=archiveFrom)&&(!archiveTo||(t.submittedAt||t.createdAt||'').slice(0,10)<=archiveTo)).slice().sort((a,b)=>(b.submittedAt||b.createdAt||'').localeCompare(a.submittedAt||a.createdAt||'')),pg=paginate(list);return header(btn('新增资产移交','transfer-new','',true))+`<div class="nm-card">${archiveHint()}<div class="nm-filter"><label>移交编号／说明 <input id="ar-query" value="${esc(archiveQuery)}" placeholder="请输入编号或移交说明"></label><label>同步状态 <select id="ar-status"><option value="">全部</option>${['PENDING','PROCESSING','SUCCESS','FAILED','PARTIAL'].map(s=>`<option value="${s}" ${s===archiveFilter?'selected':''}>${archiveLabels[s]}</option>`).join('')}</select></label><label>提交时间 <input id="ar-from" type="date" value="${archiveFrom}"> 至 <input id="ar-to" type="date" value="${archiveTo}"></label>${btn('查询','archive-search')}${btn('重置','archive-reset')}</div>${table(['序号','移交编号','移交对象','移交说明','同步状态','文件数量','提交人','提交时间','同步完成时间','操作'],pg.list.map((t,i)=>{const s=archiveStatus(t),op=t.archiveSync?.batches?.length?'':link('编辑','transfer-edit',t.id)+link('删除','transfer-delete',t.id,true);return `<tr data-archive-transfer="${esc(t.id)}"><td>${(page-1)*pageSize+i+1}</td><td>${esc(archiveCode(t))}</td><td>档案系统</td><td>${esc(t.content||'—')}</td><td>${archiveStatusMarkup(t)}</td><td>${transferRecordItems(t).length} 份</td><td>${esc(t.creator||'—')}</td><td>${esc(t.submittedAt||t.createdAt||'—')}</td><td>${esc(t.archiveSync?.completedAt||'—')}</td><td class="nm-ops">${link('详情','transfer-detail',t.id)}${op}${s==='PENDING'?link('同步','archive-sync',t.id):s==='FAILED'||s==='PARTIAL'?link(s==='PARTIAL'?'重试失败部分':'重新同步','archive-sync',t.id):''}${s!=='PENDING'?link(archiveBusy({status:s})?'查看同步进度':'查看同步结果','archive-result',t.id):''}</td></tr>`}),1490)}${pg.footer}<p class="nm-note">提交保存目录及文件版本快照。档案系统接收后继续查询处理结果，全部归档完成才计为同步成功。</p></div>`};
+renderTransfers=function(){if(transferDetailState)return renderTransferDetailPage();if(transferFormState){const html=renderTransferFormPage();setTimeout(updateTransferSelectionUI,0);return html}const list=data.transfers.filter(t=>t.project===project&&(!archiveQuery||(archiveCode(t)+' '+t.content).includes(archiveQuery))&&(!archiveFilter||archiveStatus(t)===archiveFilter||(archiveFilter==='PROCESSING'&&archiveStatus(t)==='RECEIVED'))&&(!archiveFrom||(t.submittedAt||t.createdAt||'').slice(0,10)>=archiveFrom)&&(!archiveTo||(t.submittedAt||t.createdAt||'').slice(0,10)<=archiveTo)).slice().sort((a,b)=>(b.submittedAt||b.createdAt||'').localeCompare(a.submittedAt||a.createdAt||'')),pg=paginate(list);return header(btn('新增资产移交','transfer-new','',true))+`<div class="nm-card">${archiveHint()}<div class="nm-filter"><label>移交编号／说明 <input id="ar-query" value="${esc(archiveQuery)}" placeholder="请输入编号或移交说明"></label><label>同步状态 <select id="ar-status"><option value="">全部</option>${['PENDING','PROCESSING','SUCCESS','FAILED','PARTIAL'].map(s=>`<option value="${s}" ${s===archiveFilter?'selected':''}>${archiveLabels[s]}</option>`).join('')}</select></label><label>提交时间 <input id="ar-from" type="date" value="${archiveFrom}"> 至 <input id="ar-to" type="date" value="${archiveTo}"></label>${btn('查询','archive-search')}${btn('重置','archive-reset')}</div>${table(['序号','移交编号','移交对象','移交说明','同步状态','文件数量','待同步文件数','提交人','提交时间','同步完成时间','操作'],pg.list.map((t,i)=>{const s=archiveStatus(t),op=t.archiveSync?.batches?.length?'':link('编辑','transfer-edit',t.id)+link('删除','transfer-delete',t.id,true);return `<tr data-archive-transfer="${esc(t.id)}"><td>${(page-1)*pageSize+i+1}</td><td>${esc(archiveCode(t))}</td><td>档案系统</td><td>${esc(t.content||'—')}</td><td>${archiveStatusMarkup(t)}</td><td>${transferRecordItems(t).length} 份</td><td>${archivePendingCount(t)} 份</td><td>${esc(t.creator||'—')}</td><td>${esc(t.submittedAt||t.createdAt||'—')}</td><td>${esc(t.archiveSync?.completedAt||'—')}</td><td class="nm-ops">${link('详情','transfer-detail',t.id)}${op}${s==='PENDING'?link('同步','archive-sync',t.id):s==='FAILED'||s==='PARTIAL'?link(s==='PARTIAL'?'重试失败部分':'重新同步','archive-sync',t.id):''}${s!=='PENDING'?link(archiveBusy({status:s})?'查看同步进度':'查看同步结果','archive-result',t.id):''}</td></tr>`}),1490)}${pg.footer}<p class="nm-note">提交保存目录及文件版本快照。档案系统接收后继续查询处理结果，全部归档完成才计为同步成功。</p></div>`};
 function archivePreviewBatches(t){const grouped=new Map();for(const a of transferRecordItems(t)){const k=transferItemPath(a)[0]||a.directoryName||'未关联目录';if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(a)}return [...grouped].map(([directory,items],i)=>({directory,batchNo:'DEMO-JJ-'+String(t.id).replace(/[^a-zA-Z0-9]/g,'').slice(-30)+'-'+(i+1),assetIds:items.map(a=>a.id),versionKeys:items.map(archiveVersion),sourceIds:items.map(a=>'DEMO-'+a.id),status:'PENDING',entryCount:0,receiptId:'',attempts:0}));}
 function archiveConfirm(id){const t=archiveRecord(id),s=archiveStatus(t);if(archiveBusy({status:s})||s==='SUCCESS')throw Error('当前记录正在处理或已同步完成');const batches=t.archiveSync?.batches||archivePreviewBatches(t);modal(s==='PENDING'?'同步至档案系统':'重新同步至档案系统',`<p>移交对象：<b>档案系统</b>　文件数量：<b>${transferRecordItems(t).length}</b> 份</p><p>上传返回 RECEIVED 仅代表已接收，查询为 SUCCESS 才归档完成。成功包不会再次上传，失败包沿用原批次号重试。</p>${selectField('演示处理结果','outcome',[{id:'success',name:'全部成功'},{id:'failed',name:'全部失败'},{id:'partial',name:'部分成功（至少两个包）'}],'success',true)}`,fd=>{const outcome=fd.get('outcome');if(outcome==='partial'&&batches.filter(b=>b.status!=='SUCCESS').length<2)throw Error('部分成功演示需要至少两个待处理包');archiveBegin(t,outcome)},'开始演示同步')}
 function archiveBegin(t,outcome){const items=transferRecordItems(t);if(items.some(a=>archiveOccupied(a,t.id)))throw Error('部分文件版本已在其他移交记录同步或正在同步，请新建移交记录调整范围');if(!t.archiveSync)t.archiveSync={simulation:true,batches:archivePreviewBatches(t),logs:[]};const pending=t.archiveSync.batches.filter(b=>b.status!=='SUCCESS');pending.forEach((b,i)=>{b.status='RECEIVED';b.receiptId||='DEMO-R-'+String(t.id).slice(-9)+'-'+(i+1);b.message='已接收，等待处理（演示）';b.entryCount=0;b.attempts++;b.nextAt=Date.now()+900;b.fail=outcome==='failed'||outcome==='partial'&&i===pending.length-1;b.checkedAt=stamp()});delete t.archiveSync.completedAt;archiveHistory(t,'发起同步演示，待处理 '+pending.length+' 包，成功包保持不变');persist('已接收（演示），正在查询处理结果。')}
@@ -9263,6 +9278,7 @@ function download(blob,name){const url=URL.createObjectURL(blob),a=document.crea
 entry.addEventListener('click',e=>{e.stopImmediatePropagation();open()});
 nav.addEventListener('click',()=>open());
 document.addEventListener('click',e=>{
+  if(e.target.closest('#permit-nav [data-lj-view]'))active=false;
   const g=e.target.closest('.global-item');
   if(g&&g!==entry){active=false;page.classList.add('hidden');nav.classList.add('hidden')}
   setTimeout(()=>{
@@ -10317,5 +10333,630 @@ window.wrsAcceptance={open,summaryFor,ensureReady,projectSources,
 
 </script>
 <!-- WRS_ACCEPTANCE_V4_R105_END -->
+<!-- WRS_WORKBENCH_BEGIN -->
+<style>
+  #wb-page { padding: 0; background: transparent; box-shadow: none; }
+  .wb-card { background: #fff; border: 1px solid #e0e5ee; border-radius: 7px; box-shadow: var(--shadow); }
+  .wb-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 9px 18px; border-bottom: 1px solid #e6eaf0; }
+  .wb-heading h2 { margin: 0; color: #161e2e; font-size: 17px; font-weight: 650; }
+  #wb-page button:focus-visible, #wb-settings button:focus-visible, #wb-settings input:focus-visible { outline: 2px solid #175bdd; outline-offset: 2px; }
+  .wb-quiet { background: transparent; color: #4b5c74; border: 1px solid transparent; border-radius: 5px; padding: 6px 9px; display: inline-flex; align-items: center; gap: 6px; }
+  .wb-quiet:hover { background: #edf4ff; color: #175bdd; }
+  .wb-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .wb-shortcuts { display: flex; align-items: stretch; flex-wrap: nowrap; gap: 6px; padding: 14px 16px; overflow-x: auto; scrollbar-width: thin; }
+  .wb-tile { position: relative; flex: 1 0 84px; max-width: 134px; min-width: 0; border: 1px solid transparent; border-radius: 7px; }
+  .wb-tile:hover, .wb-tile:focus-within { background: #f7faff; border-color: #e6eefc; }
+  .wb-launch { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 7px 3px; width: 100%; min-height: 96px; border: 0; background: transparent; color: #28354b; border-radius: 6px; font-size: 13px; white-space: nowrap; }
+  .wb-launch:hover { color: #175bdd; }
+  .wb-launch > span:not(.wb-icon-box) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .wb-icon-box { display: grid; place-items: center; width: 50px; height: 50px; border-radius: 10px; background: var(--wb-bg, #2188e5); color: #fff; flex: none; }
+  .wb-tile-glyph { width: 32px; height: 32px; fill: currentColor; flex: none; }
+  .wb-add .wb-icon { width: 25px; height: 25px; }
+  .wb-add .wb-icon-box { border: 1px dashed #aec3e8; background: #f6f9ff; color: #3f6fbc; }
+  .wb-remove { position: absolute; z-index: 1; top: 1px; right: 1px; width: 22px; height: 22px; border: 0; border-radius: 4px; background: #fff; color: #52617a; display: grid; place-items: center; padding: 0; opacity: 0; }
+  .wb-tile:hover .wb-remove, .wb-tile:focus-within .wb-remove { opacity: 1; }
+  .wb-remove:hover { background: #fff0f2; color: #b42c44; }
+  .wb-tile[draggable] { cursor: grab; }
+  .wb-tile.wb-drop { border-color: #3e7be5; background: #eaf2ff; }
+  .wb-tabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin-top: 15px; background: #eaf0fa; border: 1px solid #e1e7f1; border-radius: 6px 6px 0 0; overflow: hidden; }
+  .wb-tabs button { display: flex; gap: 7px; justify-content: center; align-items: center; min-height: 41px; padding: 7px; border: 0; border-right: 1px solid #dfe6f2; color: #465872; background: transparent; }
+  .wb-tabs button:last-child { border-right: 0; }
+  .wb-tabs button[aria-selected="true"] { background: #fff; color: #175bdd; box-shadow: inset 0 -2px #175bdd; }
+  .wb-tasks { margin-top: 5px; }
+  .wb-task-body { padding: 13px 18px 17px; overflow: auto; }
+  .wb-task-body p { margin: 0 0 11px; color: #51617a; }
+  .wb-task-body strong { color: #175bdd; }
+  .wb-table { width: 100%; min-width: 670px; table-layout: auto; }
+  .wb-table th, .wb-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #e8edf5; color: #344258; background: #fff; }
+  .wb-table th { background: #f1f4f8; font-weight: 500; white-space: nowrap; }
+  .wb-table td:last-child { white-space: nowrap; }
+  .wb-table td.wb-empty, .wb-empty { text-align: center; padding: 21px 12px; color: #687992; }
+  .wb-table tr:last-child td { border-bottom: 0; }
+  .wb-link { padding: 4px 0; border: 0; background: transparent; color: #175bdd; }
+  .wb-link:hover { text-decoration: underline; }
+  .wb-attendance { margin-top: 15px; }
+  .wb-attendance input { padding: 5px 8px; border: 1px solid #dce3ee; border-radius: 4px; color: #52617a; background: #fff; }
+  .wb-attendance .wb-attendance-data { padding: 12px 18px; }
+  .wb-attendance-data p { margin: 0 0 8px; color: #51617a; }
+  .wb-attendance-row { display: grid; grid-template-columns: minmax(145px,1fr) minmax(180px,2fr) 45px; align-items: center; gap: 12px; min-height: 29px; color: #344258; }
+  .wb-attendance-track { height: 9px; background: #edf3fa; border-radius: 5px; }
+  .wb-attendance-track > span { display: block; background: #4279da; height: 100%; border-radius: inherit; }
+  .wb-route { padding: 31px 25px; }
+  .wb-route h1 { margin: 9px 0 14px; font-size: 23px; }
+  .wb-route p { color: #52617a; }
+  #wb-settings { width: min(700px, calc(100vw - 40px)); padding: 0; color: #24324a; border: 1px solid #dae3f0; border-radius: 10px; box-shadow: 0 15px 55px #162a4b35; }
+  #wb-settings::backdrop { background: #14243c65; }
+  .wb-settings-controls { padding: 12px 18px; border-bottom: 1px solid #e6ebf4; }
+  .wb-settings-controls input { width: 100%; padding: 8px 10px; border: 1px solid #d5dfec; border-radius: 5px; color: #26374d; }
+  .wb-settings-count { margin: 8px 0 0; color: #51617a; min-height: 19px; font-size: 13px; }
+  .wb-settings-count.wb-error { color: #b42c44; }
+  .wb-menu-tree { max-height: min(435px,49vh); min-height: 190px; overflow: auto; padding: 9px 17px 14px; }
+  .wb-menu-tree details { margin-left: 17px; }
+  .wb-menu-tree > details, .wb-menu-tree > label { margin-left: 0; }
+  .wb-menu-tree summary { cursor: pointer; color: #2c3b52; padding: 7px 6px; border-radius: 4px; }
+  .wb-menu-tree summary:hover { background: #f1f5fa; }
+  .wb-menu-tree label { display: flex; gap: 8px; align-items: center; min-height: 34px; margin-left: 17px; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+  .wb-menu-tree label:hover { background: #f1f6ff; }
+  .wb-menu-tree input { accent-color: #175bdd; margin: 0 2px 0 0; height: 15px; width: 15px; }
+  .wb-settings-footer { display: flex; align-items: center; gap: 8px; padding: 12px 18px; border-top: 1px solid #e6ebf4; }
+  .wb-settings-footer .wb-spacer { flex: 1; }
+  .wb-settings-footer button { padding: 7px 13px; }
+</style>
+<script id="wrs-workbench-script">
+(() => {
+  'use strict';
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const all = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const lineGlyphs = {
+    settings: '<circle cx="12" cy="12" r="3"/><path d="m10 3-.7 2.6-2 .9-2.5-1L3 8.5l2 1.8v3.4l-2 1.8 1.8 3 2.5-1 2 .9.7 2.6h4l.7-2.6 2-.9 2.5 1 1.8-3-2-1.8v-3.4l2-1.8-1.8-3-2.5 1-2-.9L14 3z"/>',
+    chart: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 15v-3m5 3V8m5 7v-5"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>',
+    sign: '<path d="M14 3H5v18h14v-7M8 16l2 .5 9-9-2-2-9 9zM8 18h5"/>',
+    search: '<circle cx="10" cy="10" r="5.5"/><path d="m14 14 5 5"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',
+    package: '<path d="m12 3 9 4-9 4-9-4zm-9 4v10l9 4 9-4V7m-9 4v10M8 5l9 4"/>',
+    flask: '<path d="M9 3h6m-5 0v7l-5 7a2 2 0 0 0 2 4h10a2 2 0 0 0 2-4l-5-7V3m-6 12h8"/>',
+    users: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2m1-15a3 3 0 0 1 0 6m1 3a5 5 0 0 1 4 5"/>',
+    drop: '<path d="M12 3c3 4 6 8 6 11a6 6 0 1 1-12 0c0-3 3-7 6-11zm-3 12a3 3 0 0 0 3 3"/>',
+    bolt: '<path d="m13 2-8 12h6l-1 8 9-12h-6z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>'
+  };
+  const icon = name => `<svg class="wb-icon" viewBox="0 0 24 24" aria-hidden="true">${lineGlyphs[name]}</svg>`;
+  // Filled pictograms for shortcut tiles.
+  const tileGlyphs = {
+    gear: 'M10.1 2.4h3.8l.7 2.5 1.5.8 2.5-.7 1.9 3.3-1.8 1.8v1.8l1.8 1.8-1.9 3.3-2.5-.7-1.5.8-.7 2.5h-3.8l-.7-2.5-1.5-.8-2.5.7-1.9-3.3 1.8-1.8v-1.8L3.5 8.3 5.4 5l2.5.7 1.5-.8zM12 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+    chart: 'M4.5 4h15A2.5 2.5 0 0 1 22 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 17.5v-11A2.5 2.5 0 0 1 4.5 4zM6 16h2.5v-4H6zm4.8 0h2.4V8.5h-2.4zm4.7 0H18v-6h-2.5z',
+    calendar: 'M6 3h2v2h8V3h2v2h1.5A2.5 2.5 0 0 1 22 7.5v11a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 18.5v-11A2.5 2.5 0 0 1 4.5 5H6zm-2 7h16V8H4zm2 2.3v2h3v-2zm4.5 0v2h3v-2zm4.5 0v2h3v-2zM6 16v2h3v-2zm4.5 0v2h3v-2z',
+    mail: 'M4.3 4.8h15.4A2.3 2.3 0 0 1 22 7.1v9.8a2.3 2.3 0 0 1-2.3 2.3H4.3A2.3 2.3 0 0 1 2 16.9V7.1a2.3 2.3 0 0 1 2.3-2.3zM4 8.7l8 5.5 8-5.5-1.2-1.7-6.8 4.7L5.2 7z',
+    book: 'M2.2 5.8C5 4.2 9 4.2 11 6v14.2c-2.4-1.6-5.6-1.7-8.8-.3zm10.8.2c2-1.8 6-1.8 8.8-.2v14.1c-3.2-1.4-6.4-1.3-8.8.3z',
+    info: 'M12 2.3a9.7 9.7 0 1 0 0 19.4 9.7 9.7 0 0 0 0-19.4zM12 6.3a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6zm-1.2 4.5h2.4v6.8h-2.4z',
+    file: 'M6 2.5h8.8l4.7 4.8V20A1.5 1.5 0 0 1 18 21.5H6A1.5 1.5 0 0 1 4.5 20V4A1.5 1.5 0 0 1 6 2.5zM14 5v3.4h3.3zm-6 6.5v1.8h8v-1.8zm0 3.8v1.8h6v-1.8z',
+    sign: 'M5.8 2.8h8.9l2.2 2.3-7 7-.9 4.3 4.4-.9 5.7-5.8v10a1.5 1.5 0 0 1-1.5 1.5H5.8a1.5 1.5 0 0 1-1.5-1.5V4.3a1.5 1.5 0 0 1 1.5-1.5zM7.2 17.7v1.4h7v-1.4zm4-3.4.4-2 6.7-6.7 1.7 1.7-6.7 6.7zm8-9.7.8-.8a.8.8 0 0 1 1.1 0l.6.6a.8.8 0 0 1 0 1.1l-.8.8z',
+    archive: 'M3 4h18a1 1 0 0 1 1 1v2H2V5a1 1 0 0 1 1-1zm1 5h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm5 2.7a1 1 0 0 0 0 2h6a1 1 0 0 0 0-2z',
+    stack: 'M12 2.5 22 8l-10 5.5L2 8zm-8.3 8 8.3 4.6 8.3-4.6 1.7 1-10 5.5L2 11.5zm0 4 8.3 4.6 8.3-4.6 1.7 1-10 5.5L2 15.5z',
+    compass: 'M12 2.3a9.7 9.7 0 1 0 0 19.4 9.7 9.7 0 0 0 0-19.4zM16.9 7l-3 6.9L7 17l3-6.9zm-5 3.8a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z',
+    map: 'M2 6.3 7.7 3.5v14.2L2 20.5zm7.4-2.8 5.2 2.8v14.2l-5.2-2.8zm6.9 2.8L22 3.5v14.2l-5.7 2.8z',
+    search: 'M10.2 2.8a7.4 7.4 0 0 1 5.9 11.9l4.8 4.7a1.4 1.4 0 0 1-2 2l-4.7-4.8a7.4 7.4 0 1 1-4-13.8zm0 2.6a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6z',
+    check: 'M12 2.3a9.7 9.7 0 1 0 0 19.4 9.7 9.7 0 0 0 0-19.4zm-4 8.3-1.6 1.6 4.1 4.1 7.1-7.1L16 7.6l-5.5 5.5z',
+    folder: 'M3 4h6l2.2 2.3H21a1.5 1.5 0 0 1 1.5 1.5V9H1.5V5.5A1.5 1.5 0 0 1 3 4zM1.5 10.6h21v7.9A1.5 1.5 0 0 1 21 20H3a1.5 1.5 0 0 1-1.5-1.5z',
+    money: 'M4.4 4h15.2A2.4 2.4 0 0 1 22 6.4v11.2a2.4 2.4 0 0 1-2.4 2.4H4.4A2.4 2.4 0 0 1 2 17.6V6.4A2.4 2.4 0 0 1 4.4 4zm1.2 3.5 2.6 4.1H6.1V13H9v1H6.1v1.4H9v1.9h1.8v-1.9h2.7V14h-2.7v-1h2.7v-1.4h-2l2.6-4.1H12l-2.1 3.4-2.1-3.4zm10 1.9v1.7H19V9.4zm0 4v1.7H19v-1.7z',
+    wallet: 'M4.2 5h13.5l1.6 2.3H4.4A1.4 1.4 0 0 0 3 8.7V9h16.5A2.5 2.5 0 0 1 22 11.5v5A2.5 2.5 0 0 1 19.5 19h-15A2.5 2.5 0 0 1 2 16.5V7.2A2.2 2.2 0 0 1 4.2 5zm13 8.1a1.2 1.2 0 1 0 0 2.4h2.5v-2.4z',
+    swap: 'm15 2.8 6.6 5.5-6.6 5.5v-3.5H3V6.4h12zm-6 7.4v3.5h12v3.9H9v3.6l-6.6-5.5z',
+    flag: 'M4 3h2.2v18H4zm4 .9c4.3-2.8 7.4 2.5 12-.4v10.9c-4.7 2.6-7.9-2.4-12 .4z',
+    stamp: 'M12 2.6a4 4 0 0 1 3.5 5.9c-.5.9-.8 1.8-.8 2.8v1h3.2a2.7 2.7 0 0 1 2.7 2.7v2H3.4v-2a2.7 2.7 0 0 1 2.7-2.7h3.2v-1c0-1-.3-1.9-.8-2.8A4 4 0 0 1 12 2.6zM5 18.7h14v2H5z',
+    list: 'M9.3 2.5h5.4a1 1 0 0 1 1 1v2.8H8.3V3.5a1 1 0 0 1 1-1zM5.7 4.5h.9v2A1.4 1.4 0 0 0 8 7.9h8a1.4 1.4 0 0 0 1.4-1.4v-2h.9A1.7 1.7 0 0 1 20 6.2v13.6a1.7 1.7 0 0 1-1.7 1.7H5.7A1.7 1.7 0 0 1 4 19.8V6.2a1.7 1.7 0 0 1 1.7-1.7zm2.2 6.2v1.6h8.2v-1.6zm0 3.1v1.6h8.2v-1.6zm0 3.1v1.6h5.8v-1.6z',
+    task: 'M9.3 2.5h5.4a1 1 0 0 1 1 1v2.8H8.3V3.5a1 1 0 0 1 1-1zM5.7 4.5h.9v2A1.4 1.4 0 0 0 8 7.9h8a1.4 1.4 0 0 0 1.4-1.4v-2h.9A1.7 1.7 0 0 1 20 6.2v13.6a1.7 1.7 0 0 1-1.7 1.7H5.7A1.7 1.7 0 0 1 4 19.8V6.2a1.7 1.7 0 0 1 1.7-1.7zM8.5 12.5 7 14l3.5 3.5 6.7-6.7-1.5-1.5-5.2 5.2z',
+    gantt: 'M3 3.4h1.9V19H21v1.9H3zm4.2 2.1h9v3h-9zm4.3 4.5h10v3h-10zm-4.3 4.5h8v3h-8z',
+    alert: 'M10.6 3.7a1.6 1.6 0 0 1 2.8 0l8.7 14.8a1.6 1.6 0 0 1-1.4 2.4H3.3a1.6 1.6 0 0 1-1.4-2.4zm.2 4.8v5.7h2.4V8.5zm1.2 7.2a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6z',
+    sliders: 'M4 5h4V3h3v2h9v2h-9v2H8V7H4zm0 6h11V9h3v2h2v2h-2v2h-3v-2H4zm0 6h4v-2h3v2h9v2h-9v2H8v-2H4z',
+    grid: 'M9.4 3h5.2l2.6 4.4-2.6 4.4H9.4L6.8 7.4zM4.1 12.3h5.2l2.6 4.4-2.6 4.4H4.1l-2.6-4.4zm10.6 0h5.2l2.6 4.4-2.6 4.4h-5.2l-2.6-4.4z',
+    shield: 'M12 2 21 5.8v5c0 5.2-3.1 9-9 11.2-5.9-2.2-9-6-9-11.2v-5zM8.1 10.4l-1.5 1.5 3.8 3.9 7-7-1.5-1.5-5.5 5.5z',
+    quality: 'M12 2 21 5.8v5c0 5.2-3.1 9-9 11.2-5.9-2.2-9-6-9-11.2v-5zm.1 5.1a5.1 5.1 0 1 0 2.5 9.5l1.4 1.5 1.4-1.3-1.3-1.5a5.1 5.1 0 0 0-4-8.2zm0 1.9a3.2 3.2 0 0 1 2.7 4.9l-1.3-1.3-1.3 1.3 1 1.1a3.2 3.2 0 1 1-1.1-6z',
+    package: 'M12 2 21.8 7l-3.7 2-9.8-5.1zm-5.7 3 9.8 5.1-4.1 2.1L2.2 7.3zM2.2 9.3l8.9 4.7v8l-8.9-4.7zm10.7 4.7 8.9-4.6v7.9L12.9 22z',
+    flask: 'M8.5 2.4h7v2h-1.1v4.8l5.7 8.5a2.5 2.5 0 0 1-2 3.9H5.9a2.5 2.5 0 0 1-2-3.9l5.7-8.5V4.4H8.5zm3 2v5.4L8.7 14h6.6l-2.8-4.2V4.4zM8 17.3a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8zm6-1a.7.7 0 1 0 0 1.4.7.7 0 0 0 0-1.4z',
+    tree: 'M3 2.7h6.5v5.7H3zm1.8 7h1.9v3h5v1.8h-5V18h5v1.8H4.8zm8-1.2H21v6.1h-8.2zm0 7.6H21v5.2h-8.2z',
+    award: 'M12 2a6.6 6.6 0 1 0 0 13.2A6.6 6.6 0 0 0 12 2zM9.1 7.7l-1.2 1.2 3 3 5.2-5.1-1.2-1.2-4 3.9zm-3 6.6a8 8 0 0 0 4.9 2.7l-2 5-2.2-2.3-3.1.3zm11.8 0 2.4 5.7-3.1-.3L15 22l-2-5a8 8 0 0 0 4.9-2.7z',
+    disk: 'M12 2.9c5.2 0 9.4 1.5 9.4 3.4S17.2 9.7 12 9.7 2.6 8.2 2.6 6.3 6.8 2.9 12 2.9zM2.6 9.1c2 1.5 5.6 2.3 9.4 2.3s7.4-.8 9.4-2.3v3.1c0 1.9-4.2 3.4-9.4 3.4s-9.4-1.5-9.4-3.4zm0 6c2 1.5 5.6 2.3 9.4 2.3s7.4-.8 9.4-2.3v2.6c0 1.9-4.2 3.4-9.4 3.4s-9.4-1.5-9.4-3.4z',
+    code: 'm7 5.4 1.8 1.8L4 12l4.8 4.8L7 18.6.4 12zm10 0 6.6 6.6-6.6 6.6-1.8-1.8L20 12l-4.8-4.8zm-4-2.5 2.3.7-4.3 17.5-2.3-.7z',
+    users: 'M12 2.4a4.6 4.6 0 1 1 0 9.2 4.6 4.6 0 0 1 0-9.2zM7.5 12c1.1.9 2.7 1.6 4.5 1.6s3.4-.7 4.5-1.6c2.2 1.3 3.7 3.4 4.1 6a1.8 1.8 0 0 1-.9 1.8c-2.1 1.2-4.8 1.8-7.7 1.8s-5.6-.6-7.7-1.8a1.8 1.8 0 0 1-.9-1.8c.4-2.6 1.9-4.7 4.1-6zm3.4 3.1v3.5a1.1 1.1 0 0 0 2.2 0v-3.5a1.1 1.1 0 0 0-2.2 0z',
+    drop: 'M12 2.3c4.7 5.9 7.4 9.4 7.4 12.4a7.4 7.4 0 1 1-14.8 0c0-3 2.7-6.5 7.4-12.4zm-4.8 12a4.8 4.8 0 0 0 4.8 4.8v-1.8a3 3 0 0 1-3-3z',
+    bolt: 'M13.9 1.5 4.8 13.1h6l-1 9.4 9.4-12.1h-6z',
+    video: 'M4.2 5.1h10.6A2.2 2.2 0 0 1 17 7.3v9.4a2.2 2.2 0 0 1-2.2 2.2H4.2A2.2 2.2 0 0 1 2 16.7V7.3a2.2 2.2 0 0 1 2.2-2.2zm14.4 4.1L22 7.1v9.8l-3.4-2.1z',
+    play: 'M4.5 4.6h15A2.5 2.5 0 0 1 22 7.1v9.8a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 16.9V7.1a2.5 2.5 0 0 1 2.5-2.5zm5.1 3.1v8.6l7.2-4.3z',
+    camera: 'M4.1 6.4h3.5l1.6-2.5h5.6l1.6 2.5h3.5A2.1 2.1 0 0 1 22 8.5v9.4a2.1 2.1 0 0 1-2.1 2.1H4.1A2.1 2.1 0 0 1 2 17.9V8.5a2.1 2.1 0 0 1 2.1-2.1zM12 8.3a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6zm0 2.1a2.7 2.7 0 1 1 0 5.4 2.7 2.7 0 0 1 0-5.4z',
+    timeline: 'M3 11h18v2H3zm3-2.6L2.4 12 6 15.6 9.6 12zm6-1.7L6.7 12l5.3 5.3 5.3-5.3zm6 1.7L14.4 12l3.6 3.6 3.6-3.6zM6 4h2v3H6zm10 13h2v3h-2z',
+    history: 'M12.5 3a9 9 0 1 1-8.1 13H7a6.8 6.8 0 1 0-.3-7.5H10l-4.8 4.6L.4 8.5H4A9 9 0 0 1 12.5 3zM12 7.7h1.8v4l3 1.8-.9 1.5-3.9-2.3z',
+    warehouse: 'M12 2.2 22 7v13.9h-3.2V10H5.2v10.9H2V7zm-5.2 10h4.4v3.7H6.8zm6 0h4.4v3.7h-4.4zm-6 5.2h4.4V21H6.8zm6 0h4.4V21h-4.4z',
+    folderPlus: 'M3.5 4.8h6l2.4 2.3h8.6A1.5 1.5 0 0 1 22 8.6V19a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 19V6.3a1.5 1.5 0 0 1 1.5-1.5zM11 10.5v3H8v2h3v3h2v-3h3v-2h-3v-3z',
+    calculator: 'M6.4 2h11.2A2.4 2.4 0 0 1 20 4.4v15.2a2.4 2.4 0 0 1-2.4 2.4H6.4A2.4 2.4 0 0 1 4 19.6V4.4A2.4 2.4 0 0 1 6.4 2zM7 5v4h10V5zm0 6.4v2.4h2.4v-2.4zm3.8 0v2.4h2.4v-2.4zm3.8 0v6.4H17v-6.4zM7 15.4v2.4h2.4v-2.4zm3.8 0v2.4h2.4v-2.4z',
+    drawingBoard: 'M11 2h2v2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h7zM5.8 13.8h12.4l-6.2-7zm4-.9 2.2-2.6 2.2 2.6zM6.7 18.4H9l-2.6 3.5H4zm8.3 0h2.3l2.7 3.5h-2.4z',
+    approvedReport: 'M5 2.5h9l4.5 4.6v3H16V8h-3V5H5v14h6v2.5H5A2.5 2.5 0 0 1 2.5 19V5A2.5 2.5 0 0 1 5 2.5zM7 9h5v1.8H7zm0 3.6h3.5v1.8H7zM16.5 11a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM14 15.4l-1.1 1.1 2.7 2.7 4.6-4.6-1.1-1.1-3.5 3.5z',
+    receiveDrawing: 'M19.8 7.1H9.5a3 3 0 0 0-3 3V19A2.5 2.5 0 1 1 4 16.5h.7V5.3A2.8 2.8 0 1 1 7.5 8H8a4.6 4.6 0 0 1 3-1.9h9zM8 11h12.2v8.5A2.5 2.5 0 0 1 17.7 22H7a4.5 4.5 0 0 0 1-3zm5.2 1.1v3.3h-2.1l3.1 3.4 3.1-3.4h-2.1v-3.3z',
+    setSquare: 'M4.1 2.5a1.5 1.5 0 0 1 1.1.4l16 16a1.5 1.5 0 0 1-1 2.6H4.1A1.5 1.5 0 0 1 2.6 20V4a1.5 1.5 0 0 1 1.5-1.5zM7 9.1v7.8h7.8zm-2.9 3.3v1.3h1.6v-1.3zm0 3v1.3h1.6v-1.3zm3.6 3.3v1.3H9v-1.3zm3.4 0v1.3h1.3v-1.3z',
+    trophy: 'M7 3h10v1.8h4v3c0 3.1-2.2 5.6-5.3 6a5.4 5.4 0 0 1-2.6 1.8V19h3v2H7.9v-2h3v-3.4a5.4 5.4 0 0 1-2.6-1.8c-3.1-.4-5.3-2.9-5.3-6v-3h4zm-2 3.8v1c0 1.6 1 3 2.3 3.6A10 10 0 0 1 7 8V6.8zm12 0V8a10 10 0 0 1-.3 3.4A3.9 3.9 0 0 0 19 7.8v-1z',
+    gavel: 'm6.5 3.3 2.1-2.1 6.2 6.2-2.1 2.1zm-2 2 6.2 6.2-2 2-6.2-6.2zm1.8 4.2 4.5-4.5 2.3 2.3-4.5 4.5zm5.3 1.2 1.6-1.6 7.3 7.3a1.1 1.1 0 0 1-1.6 1.6zM2 20.4h13v2H2z',
+    branch: 'M3 11h5.4c2.1 0 3.4-1.3 4.6-3l.5-.7C15 5.2 16.5 4 19 4v2.3l3.1-3.1L19 .2v2c-3.5 0-5.7 1.8-7.2 4l-.5.7C10.3 8.4 9.6 9 8.4 9H3zm0 2h5.4c1.2 0 1.9.6 2.9 2.1l.5.7c1.5 2.2 3.7 4 7.2 4v2l3.1-3-3.1-3.1V18c-2.5 0-4-1.2-5.5-3.3l-.5-.7c-1.2-1.7-2.5-3-4.6-3H3z',
+    revision: 'M7 2.3h8.7L20 6.7v4.2h-2V8H14V4.3H7v5.1H5V4.3a2 2 0 0 1 2-2zm-1.8 10L2 15.6l3.2 3.2v-2.2h7.1v-2H5.2zm13.6 1.2v2.2h-7.1v2h7.1V20l3.2-3.2zM5 19.9h2.5v2H7a2 2 0 0 1-2-2zm6 0h5v2h-5z',
+    locationPin: 'M12 2a7.5 7.5 0 0 1 7.5 7.5c0 4.7-4.7 9.4-7.5 12.5-2.8-3.1-7.5-7.8-7.5-12.5A7.5 7.5 0 0 1 12 2zm0 4.6a2.9 2.9 0 1 0 0 5.8 2.9 2.9 0 0 0 0-5.8zM4.3 18.4l1.5 1.7c-2.5 0-2.5 1.6.5 1.6h2v1.1H4.9c-4.5 0-4.8-3.3-.6-4.4zm15.4 0c4.2 1.1 3.9 4.4-.6 4.4h-3.4v-1.1h2c3 0 3-1.6.5-1.6z',
+    copyPages: 'M4 3h10v2H4v12H2V5a2 2 0 0 1 2-2zm4.4 4h8.7L22 12v7.7a2.3 2.3 0 0 1-2.3 2.3H8.4a2.3 2.3 0 0 1-2.3-2.3V9.3A2.3 2.3 0 0 1 8.4 7zM16 9.5V13h3.4zm-6.5 5.2v1.6h9v-1.6zm0 3.3v1.6h6.2V18z',
+    bankTransfer: 'M3 3.8h18a1 1 0 0 1 1 1V8H2V4.8a1 1 0 0 1 1-1zM2 10h20v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zm3 1v1.7h4.2V11zm1 8h8v-2.7l4.9 3.7-4.9 3.7V21H6z',
+    coins: 'M9 2.8c4 0 7.3 1.4 7.3 3.1S13 9 9 9 1.7 7.6 1.7 5.9 5 2.8 9 2.8zM1.7 8.5C3.3 9.6 6 10.3 9 10.3c1.4 0 2.7-.2 4-.5-1.3 1-2 2.4-2.1 4-4.4.6-9.2-.9-9.2-2.7zm0 4.7c1.6 1.1 4.3 1.8 7.3 1.8.7 0 1.3-.1 2-.2.1 1.1.4 2.2 1.1 3.1-.9.2-2 .3-3.1.3-4 0-7.3-1.4-7.3-3.1zm15.7-2.7a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zm-.8 3.4h1.6v1.4h1.4v1.5h-1.4v1.4h-1.6v-1.4h-1.4v-1.5h1.4z',
+    pie: 'M10.7 2.4a9.7 9.7 0 1 0 10.9 11H10.7zm2 0v9h9a9.7 9.7 0 0 0-9-9z',
+    receipt: 'M5 2.5l2.4 1.7L9.7 2.5 12 4.2l2.3-1.7 2.3 1.7L19 2.5v19l-2.4-1.7-2.3 1.7-2.3-1.7-2.3 1.7-2.3-1.7L5 21.5zm3.1 6v1.8h7.8V8.5zm0 3.3v1.8h7.8v-1.8zm0 3.3v1.8h4.6v-1.8z',
+    safetyBook: 'M4 3h14a2 2 0 0 1 2 2v2.7l-5-2.1-5.5 2.2v2H6v1.6h3.5v2.8H6v1.6h4.2c.7 1.3 1.8 2.3 3.2 3.1H6v1.5h10v1H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 7.5l5.5 2.3V13c0 3-2 5.1-5.5 6.6-3.5-1.5-5.5-3.6-5.5-6.6V9.8zm-2.7 4.3-1 1 2.4 2.4 3.8-3.9-1-1-2.8 2.8z',
+    patrol: 'M5.3 2.5a3.3 3.3 0 0 1 3.3 3.3c0 1.9-1.7 3.9-3.3 5.5-1.6-1.6-3.3-3.6-3.3-5.5a3.3 3.3 0 0 1 3.3-3.3zm0 2.1a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zm13.4 7.8a3.3 3.3 0 0 1 3.3 3.3c0 1.9-1.7 3.9-3.3 5.5-1.6-1.6-3.3-3.6-3.3-5.5a3.3 3.3 0 0 1 3.3-3.3zm0 2.1a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4zM8.5 6h5.3a3.1 3.1 0 0 1 0 6.2H9a2 2 0 0 0 0 4h5v2H9a4 4 0 0 1 0-8h4.8a1.1 1.1 0 0 0 0-2.2H8.5z',
+    hardHat: 'M5 14.6c0-4.3 1.8-7.5 5-8.6v5h1.3V4.4h1.4V11H14V6c3.2 1.1 5 4.3 5 8.6h1.5a1.5 1.5 0 0 1 0 3h-17a1.5 1.5 0 0 1 0-3zM6 19.1h12v1.4H6z',
+    microscope: 'm10.9 2.1 2.8 1.4-1.4 2.8-2.8-1.4zM8.5 5.4l4.1 2.1-3.1 6.2-4.1-2.1zm3.9 4.3.9-1.8c4 .8 6.1 3.5 6.1 6.4 0 2.2-1.4 4.1-3.5 5.1H21v2.2H3v-2.2h6.2c3.4 0 7.7-1.5 7.7-5.1 0-2.3-1.9-3.9-4.5-4.6zM4 14.7h7.6v2H4z',
+    caliper: 'M3.5 2.1h2.2v5h5.4v-5h2.2v7H14v2.2h3.8v-2h2.1v6.3h-2.1v-2.2H14v6.1h5.9v2.3h-9v-8.4H7.2V22H4.9V9.1H3.5zm3.7 7v2.2h3.7V9.1zm5.2 6.6v1.5h1.6v-1.5z',
+    standardCertificate: 'M3.6 4h16.8A1.6 1.6 0 0 1 22 5.6v12.8A1.6 1.6 0 0 1 20.4 20H3.6A1.6 1.6 0 0 1 2 18.4V5.6A1.6 1.6 0 0 1 3.6 4zM5 7v2h7V7zm0 4v1.6h6V11zm0 3.3v1.6h4.8v-1.6zm11.7-4.6a3.1 3.1 0 1 0 0 6.2 3.1 3.1 0 0 0 0-6.2zm-1.2 3.1a1.2 1.2 0 1 1 2.4 0 1.2 1.2 0 0 1-2.4 0z',
+    target: 'M12 2.6a9.4 9.4 0 1 0 0 18.8 9.4 9.4 0 0 0 0-18.8zm0 2.3a7.1 7.1 0 1 1 0 14.2 7.1 7.1 0 0 1 0-14.2zm0 2.3a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6zm0 2.3a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z',
+    abacus: 'M4 2.6h16A2 2 0 0 1 22 4.6v14.8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4.6a2 2 0 0 1 2-2zm.2 2.2v14.4h15.6V4.8zm1 2.2h3V5.8h3v1.2h7.6v1.5h-7.6v1.2h-3V8.5h-3zm0 4.3h8.8v-1.2h3v1.2h1.8v1.5H17V14h-3v-1.2H5.2zm0 4.3h4.5v-1.2h3v1.2h6.1v1.5h-6.1v1.2h-3v-1.2H5.2z',
+    briefcase: 'M9 3.6h6a2 2 0 0 1 2 2v2.1h3a2 2 0 0 1 2 2v3.1H2V9.7a2 2 0 0 1 2-2h3V5.6a2 2 0 0 1 2-2zm.1 2.1v2H15v-2zM2 14.4h8.4v1.8h3.2v-1.8H22v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z',
+    deliveryList: 'M2.5 5h9.9v2.2H2.5zm0 4.4h8V12h-8zm0 4.7h8v2.2h-8zm0 4.4h9.9v2.2H2.5zm14-8.2v3h-4.2v2.9h4.2v3l5.5-4.5zM15.6 4h5.8v2.1h-5.8z',
+    layerControls: 'm8 2 6.4 3.5L8 9 1.6 5.5zM3 8.5 8 11.3l5-2.8 1.4.8L8 13l-6.4-3.7zm0 4 5 2.8 5-2.8 1.4.8L8 17l-6.4-3.7zm12 4.4h2.3v-2.1h2v2.1h2.9v1.8h-2.9v2.1h-2v-2.1H15zm.8-11.3h6.4v1.8h-6.4zm0 4.1h6.4v1.8h-6.4z',
+    eye: 'M12 4c4.7 0 8.5 3 11 8-2.5 5-6.3 8-11 8s-8.5-3-11-8c2.5-5 6.3-8 11-8zm0 2.8a5.2 5.2 0 1 0 0 10.4 5.2 5.2 0 0 0 0-10.4zm0 2.1a3.1 3.1 0 1 1 0 6.2 3.1 3.1 0 0 1 0-6.2z',
+    dashboard: 'M3.8 4h16.4A1.8 1.8 0 0 1 22 5.8v12.4a1.8 1.8 0 0 1-1.8 1.8H3.8A1.8 1.8 0 0 1 2 18.2V5.8A1.8 1.8 0 0 1 3.8 4zM5 7v10h5.5V7zm7.5 0v4H19V7zm0 6v4H19v-4z',
+    equipmentRack: 'M6 2.2h12a1.8 1.8 0 0 1 1.8 1.8v16a1.8 1.8 0 0 1-1.8 1.8H6A1.8 1.8 0 0 1 4.2 20V4A1.8 1.8 0 0 1 6 2.2zm1 3.2v2h10v-2zm0 4.5v2h10v-2zm0 4.5v2h10v-2zm2.2 4.5v1.1h5.6v-1.1z'
+  };
+  const tileColors = [
+    '#2087e4', '#3bbcb5', '#3aa0ec', '#3bbcb5', '#2087e4', '#51aff5',
+    '#51aff5', '#2087e4', '#259acb', '#36b7b0', '#2f9fe8', '#2087e4'
+  ];
+
+  // Preserve workbook order and levels. A route points to an existing menu button.
+  const tree = [
+    ['项目总览', [
+      ['summary','项目总览看板','chart','#nm-overview-entry','[data-ov-view="dashboard"]'],
+      ['cycle','项目周期计划','calendar','#nm-overview-entry','[data-ov-view="cycle"]'],
+      ['项目信息管理', [['contact','工程联系单','mail'],['events','大事记','book'],['project-info','基础信息','info']]]
+    ]],
+    ['项目申报', [
+      ['approval','项目审批看板','chart','#declaration-entry','[data-lj-view="approval"]'],
+      ['项目立项', [
+        ['declare',{bureau:'项目填报库',station:'项目申报'},'sign','#declaration-entry','[data-lj-view="declaration"]'],
+        ['reserve','项目储备库','archive','#declaration-entry','[data-lj-view="reserve"]','bureau'],
+        ['annual','年度项目库','calendar','#declaration-entry','[data-lj-view="annual"]'],
+        ['init-files','立项申请文件管理','folder']
+      ]],
+      ['feasibility','项目可研申请','search','#declaration-entry','[data-lj-view="feasibility"]'],
+      ['estimate','初设与概算申请','file','#declaration-entry','[data-lj-view="preliminary"]']
+    ]],
+    ['勘察设计管理', [
+      ['design-board','设计看板','chart'],['permit','许可管理','compass','#permit-entry'],['survey','工程地质勘察','map'],
+      ['设计评审管理', [['design-review','第三方审查报告','search'],['drawing-receipt','图纸签收','sign'],['design-output','设计成果','file'],['acceptance-standards','验收标准库','book']]],
+      ['deliverables','成果管理','folder']
+    ]],
+    ['投资管理', [
+      ['investment','投资看板','chart','#investment-entry','[data-lj-view="finance-board"]'],['budget','预算管理','wallet'],
+      ['招采管理', [['procurement','招标计划','calendar','#investment-entry','#procurement-plan-entry'],['method','采购方式变更','swap'],['tender','招投标管理','flag']]],
+      ['合同管理', [['change','设计变更','sign','#investment-entry','[data-lj-view="design-change"]'],['site-sign','现场签证','stamp'],['contracts','合同台账','list','#investment-entry','[data-contract-nav="contract-list"]'],['templates','合同范本管理','book']]],
+      ['付款管理', [['payment','合同付款','money','#investment-entry','[data-contract-nav="contract-payment"]'],['other-payment','非合同付款','wallet'],['payment-stat','付款统计','chart']]],
+      ['settlement','合同结算','check']
+    ]],
+    ['施工进度', [
+      ['progress','进度看板','chart','#progress-entry','[data-lj-view="progress-board"]'],['master','进度总控计划','gantt','#progress-entry','#master-plan-entry'],
+      ['execution','任务执行','check','#progress-entry','[data-lj-view="task-execution"]'],['node-alert','节点警示清单','alert'],['progress-report','进度报告','file'],['variance','偏差配置','sliders'],
+      ['construction-docs','工程资料','folder','#progress-entry','[data-lj-view="construction-reports"]'],['digital-report','数字报表','grid','#progress-entry','[data-lj-view="digital-reports"]']
+    ]],
+    ['安全管理', [
+      ['safety','安全看板','shield','#safety-entry','#safety-nav [data-nav="dashboard"]'],['safety-standards','安全检查标准库','book','#safety-entry','#safety-nav [data-nav="standard"]'],
+      ['safety-check','安全巡检','list','#safety-entry','#safety-nav [data-nav="hazard"]'],['external-safety','第三方安全检查','search']
+    ]],
+    ['质量管理', [
+      ['quality','质量看板','chart','#quality-entry','#quality-nav [data-nav="dashboard"]'],['external-quality','第三方质量检查','search'],
+      ['quality-check','质量巡检','check','#quality-entry','#quality-nav [data-nav="hazard"]'],['quality-standards','质量检查标准库','book','#quality-entry','#quality-nav [data-nav="standard"]'],
+      ['材料进场管理', [['material','进场验收','package'],['sampling','见证送检','flask']]]
+    ]],
+    ['验收管理', [
+      ['accept-tree','验收目录树','tree','#acceptance-entry','[data-acceptance-section="directory"]'],['accept-stage','阶段性验收','check','#acceptance-entry','[data-acceptance-section="stage"]'],
+      ['accept-special','专项验收','shield','#acceptance-entry','[data-acceptance-section="special"]'],['accounts','项目决算','money','#acceptance-entry','#final-accounts-entry'],
+      ['accept-final','竣工验收','award','#acceptance-entry','[data-acceptance-section="final"]'],['accept-docs','竣工资料管理','archive','#acceptance-entry','[data-acceptance-section="archive"]']
+    ]],
+    ['数字资产管理', [
+      ['asset-stat','数字资产统计','chart','#nm-asset-entry','[data-nm-view="数字资产统计"]'],['handover-list','移交清单','list','#nm-asset-entry','[data-nm-view="移交清单"]'],
+      ['archive','资料归档','archive','#nm-asset-entry','[data-nm-view="资料归档"]'],['transfer','资产移交','swap','#nm-asset-entry','[data-nm-view="资产移交"]'],
+      ['task-code','任务编码库','code','#nm-asset-entry','[data-nm-view="任务编码库"]'],['layers','图层树配置','stack','#nm-asset-entry','[data-nm-view="图层树配置"]']
+    ]],
+    ['supervision','项目日常监管','search','#nm-supervision-entry'],
+    ['综合管理', [
+      ['general','综合看板','chart'],['people','人员管理','users'],['能耗管理', [['water','用水分析','drop'],['power','用电分析','bolt']]]
+    ]],
+    ['视频中心', [
+      ['video','视频预览','video'],['playback','视频回放','play'],['设备管理', [['equipment','设备台账','list']]],['延时摄影', [['photo-rules','规则设置','settings'],['photos','摄影记录','camera']]]
+    ]]
+  ];
+  const shortcutGlyphs = {
+    summary: 'stack', cycle: 'timeline', events: 'history',
+    approval: 'stamp', reserve: 'warehouse', 'init-files': 'folderPlus', estimate: 'calculator',
+    'design-board': 'drawingBoard', 'design-review': 'approvedReport', 'drawing-receipt': 'receiveDrawing',
+    'design-output': 'setSquare', deliverables: 'trophy',
+    investment: 'money', procurement: 'gavel', method: 'branch', change: 'revision',
+    'site-sign': 'locationPin', templates: 'copyPages', payment: 'bankTransfer', 'other-payment': 'coins',
+    'payment-stat': 'pie', settlement: 'receipt', execution: 'task',
+    'safety-standards': 'safetyBook', 'safety-check': 'patrol', 'external-safety': 'hardHat',
+    quality: 'quality', 'external-quality': 'microscope', 'quality-check': 'caliper',
+    'quality-standards': 'standardCertificate', 'accept-special': 'target', accounts: 'abacus',
+    'accept-docs': 'briefcase', 'asset-stat': 'disk', 'handover-list': 'deliveryList', layers: 'layerControls',
+    supervision: 'eye', general: 'dashboard', equipment: 'equipmentRack', 'photo-rules': 'gear'
+  };
+  const isGroup = node => Array.isArray(node[1]);
+  const entries = new Map();
+  function index(node, module, path = []) {
+    if (isGroup(node)) {
+      node[1].forEach(child => index(child, module, [...path, node[0]]));
+      return;
+    }
+    const [id, label, glyph, primary, secondary, onlyRole] = node;
+    entries.set(id, { id, label, glyph, primary, secondary, onlyRole, module, path });
+  }
+  tree.forEach((node, module) => index(node, module));
+  const defaults = {
+    station: ['summary','declare','permit','contracts','progress','execution','safety-check','quality-check','accept-stage','archive'],
+    bureau: ['summary','cycle','approval','annual','investment','progress','safety','quality','supervision','asset-stat']
+  };
+  const maxShortcuts = 10;
+  const storagePrefix = 'wrs-workbench-shortcuts-v1:';
+  const supplemental = {
+    'design-board': ['#permit-entry','#permit-nav','勘察设计','#railDesign','#menuDesignDashboard'],
+    'external-safety': ['#safety-entry','#safety-nav','安全管理','#railSafety','[data-safety-more="reports"]'],
+    'external-quality': ['#quality-entry','#quality-nav','质量管理','#railQuality','[data-quality-nav="reports"]'],
+    material: ['#quality-entry','#quality-nav','质量管理','#railQuality','[data-quality-nav="material"]'],
+    sampling: ['#quality-entry','#quality-nav','质量管理','#railQuality','[data-quality-nav="witness"]'],
+    general: ['#wb-general-entry','#wb-general-nav','综合管理','#railGeneral'],
+    people: ['#wb-general-entry','#wb-general-nav','综合管理','#railGeneral','[data-general-nav="people"]'],
+    water: ['#wb-general-entry','#wb-general-nav','综合管理','#railGeneral','[data-general-nav="water"]'],
+    power: ['#wb-general-entry','#wb-general-nav','综合管理','#railGeneral','[data-general-nav="power"]']
+  };
+  const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
+  const role = () => read('projectDeclarationRole') === 'bureau' ? 'bureau' : 'station';
+  const key = () => `${storagePrefix}${role()}:${role() === 'bureau' ? 'bureau' : read('projectDeclarationOrg') || '大湾区发射台'}`;
+  const label = entry => typeof entry.label === 'string' ? entry.label : entry.label[role()];
+  const pathFor = entry => [...entry.path, label(entry)].join(' / ');
+  const connected = entry => Boolean((supplemental[entry.id] || entry.primary && $(entry.primary)) && (!entry.onlyRole || entry.onlyRole === role()));
+  const statusFor = entry => entry.onlyRole && entry.onlyRole !== role() ? '当前组织暂未开放' : '当前原型暂无此功能页面';
+  const escape = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  function iconBox(entry) {
+    const color = tileColors[entry.module];
+    const glyph = tileGlyphs[shortcutGlyphs[entry.id] || entry.glyph];
+    return `<span class="wb-icon-box" style="--wb-bg:${color}"><svg class="wb-tile-glyph" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${glyph}"/></svg></span>`;
+  }
+
+  const tabs = [['todo','待办','我的待办','clock'], ['initiated','申请','我的申请','sign'], ['done','已办','我的已办','check'], ['notice','未读','未读消息','mail']];
+  const home = all('.global-item').find(button => button.textContent.trim() === '工作台');
+  home.id = 'workbench-entry';
+  const nav = document.createElement('aside');
+  nav.className = 'module-nav hidden';
+  nav.setAttribute('aria-label','工作台菜单');
+  nav.innerHTML = '<button type="button" class="module-item active"><svg><use href="#i-home"></use></svg><span>工作台</span></button>';
+  $('.workspace').before(nav);
+  const page = document.createElement('section');
+  page.id = 'wb-page';
+  page.className = 'page hidden';
+  page.innerHTML = `
+    <article class="wb-card" aria-labelledby="wb-title">
+      <header class="wb-heading"><h2 id="wb-title">常用功能</h2><button class="wb-quiet" type="button" data-wb-settings>${icon('settings')}设置</button></header>
+      <div class="wb-shortcuts" aria-label="常用功能快捷入口"></div>
+    </article>
+    <div class="wb-tabs" role="tablist" aria-label="任务分类">${tabs.map(([id, title,, glyph]) => `<button id="wb-tab-${id}" type="button" role="tab" aria-controls="wb-tasks" data-wb-tab="${id}">${icon(glyph)}${title}</button>`).join('')}</div>
+    <section class="wb-card wb-tasks" id="wb-tasks" role="tabpanel">
+      <header class="wb-heading"><h2 id="wb-task-title"></h2><button class="wb-link" type="button" id="wb-more">更多 &gt;&gt;</button></header>
+      <div class="wb-task-body"><p>共 <strong id="wb-count">—</strong> 条</p><table class="wb-table" aria-label="工作台任务列表"><thead></thead><tbody></tbody></table></div>
+    </section>
+    <section class="wb-card wb-attendance" aria-labelledby="wb-attendance-title">
+      <header class="wb-heading"><h2 id="wb-attendance-title">人员在岗对比</h2><input id="wb-attendance-date" type="date" aria-label="在岗统计日期"></header>
+      <div id="wb-attendance-data" class="wb-empty"></div>
+    </section>`;
+  $('.page-wrap').append(page);
+  const routePage = document.createElement('section');
+  routePage.className = 'page wb-card wb-route hidden';
+  $('.page-wrap').append(routePage);
+
+  const dialog = document.createElement('dialog');
+  dialog.id = 'wb-settings';
+  dialog.setAttribute('aria-labelledby','wb-settings-title');
+  dialog.innerHTML = `
+    <form>
+      <header class="wb-heading"><h2 id="wb-settings-title">常用功能设置</h2><button class="wb-quiet" type="button" data-wb-cancel aria-label="关闭">${icon('close')}</button></header>
+      <div class="wb-settings-controls"><input id="wb-search" type="search" placeholder="搜索功能或所属菜单" aria-label="搜索功能或所属菜单" autofocus><p class="wb-settings-count" role="status"></p></div>
+      <div class="wb-menu-tree" aria-label="功能目录"></div>
+      <footer class="wb-settings-footer"><button class="wb-quiet" type="button" id="wb-reset">恢复默认</button><span class="wb-spacer"></span><button class="secondary" type="button" data-wb-cancel>取消</button><button class="primary" type="submit">确定</button></footer>
+    </form>`;
+  document.body.append(dialog);
+
+  const row = $('.wb-shortcuts', page);
+  const search = $('#wb-search', dialog);
+  const menuTree = $('.wb-menu-tree', dialog);
+  const count = $('.wb-settings-count', dialog);
+  const memory = new Map();
+  let saved = [], draft = [], scope = '', dragged = '', pendingTab = 'todo';
+
+  function load() {
+    scope = key();
+    let stored = memory.get(scope);
+    if (!stored) try { stored = JSON.parse(read(scope)); } catch {}
+    saved = Array.isArray(stored) ? [...new Set(stored.filter(id => entries.has(id)))].slice(0,maxShortcuts) : [...defaults[role()]];
+  }
+  function save(next) {
+    saved = [...next];
+    memory.set(scope,saved);
+    try { localStorage.setItem(scope,JSON.stringify(saved)); } catch {}
+    renderShortcuts();
+  }
+  function renderShortcuts() {
+    row.innerHTML = saved.map(id => {
+      const entry = entries.get(id), title = escape(label(entry));
+      return `<div class="wb-tile" data-wb-tile="${id}" draggable="true"><button type="button" class="wb-launch" data-wb-open="${id}" title="${escape(pathFor(entry))}">${iconBox(entry)}<span>${title}</span></button><button class="wb-remove" type="button" data-wb-remove="${id}" aria-label="移除${title}" title="移出常用功能">${icon('close')}</button></div>`;
+    }).join('') + `<div class="wb-tile wb-add"><button type="button" class="wb-launch" data-wb-settings><span class="wb-icon-box">${icon('plus')}</span><span>新增</span></button></div>`;
+  }
+  function renderTree() {
+    const query = search.value.trim().toLowerCase();
+    const expanded = new Set(all('details[open]',menuTree).map(node => node.dataset.path));
+    function showNode(node, path = '') {
+      if (isGroup(node)) {
+        const groupPath = `${path}/${node[0]}`;
+        const content = node[1].map(child => showNode(child,groupPath)).join('');
+        return content ? `<details data-path="${escape(groupPath)}" ${query || expanded.has(groupPath) || (!expanded.size && node === tree[0]) ? 'open' : ''}><summary>${escape(node[0])}</summary>${content}</details>` : '';
+      }
+      const entry = entries.get(node[0]);
+      if (!pathFor(entry).toLowerCase().includes(query)) return '';
+      return `<label><input type="checkbox" value="${entry.id}" ${draft.includes(entry.id) ? 'checked' : ''}><span>${escape(label(entry))}</span></label>`;
+    }
+    menuTree.innerHTML = tree.map(node => showNode(node)).join('') || '<p class="wb-empty">未找到匹配功能</p>';
+  }
+  function showCount(limit = false) {
+    count.textContent = limit ? `最多选择 ${maxShortcuts} 项，请先取消已选项。已选 ${draft.length} / ${maxShortcuts}` : `已选 ${draft.length} / ${maxShortcuts} 项，仅可勾选末级菜单`;
+    count.classList.toggle('wb-error',limit);
+  }
+  function settings() {
+    if (key() !== scope) load();
+    draft = [...saved];
+    search.value = '';
+    menuTree.replaceChildren();
+    renderTree();
+    showCount();
+    dialog.showModal();
+  }
+  search.addEventListener('input',renderTree);
+  menuTree.addEventListener('change',event => {
+    const item = event.target;
+    if (item.type !== 'checkbox') return;
+    if (item.checked && draft.length >= maxShortcuts) {
+      item.checked = false;
+      showCount(true);
+      return;
+    }
+    draft = item.checked ? [...draft,item.value] : draft.filter(id => id !== item.value);
+    showCount();
+  });
+  all('[data-wb-cancel]',dialog).forEach(button => button.addEventListener('click',() => dialog.close()));
+  $('#wb-reset').addEventListener('click',() => { draft = [...defaults[role()]]; renderTree(); showCount(); });
+  $('form',dialog).addEventListener('submit',event => {
+    event.preventDefault();
+    if (event.submitter?.type !== 'submit') return;
+    if (key() === scope) save(draft);
+    dialog.close();
+  });
+  search.addEventListener('keydown',event => { if (event.key === 'Enter') event.preventDefault(); });
+
+  function activate(target, moduleNav, entry, brand, tab) {
+    all('.module-nav').forEach(item => item.classList.toggle('hidden',item !== moduleNav));
+    all('.page-wrap > .page').forEach(item => item.classList.toggle('hidden',item !== target));
+    all('.global-item').forEach(item => item.classList.toggle('active',item === entry));
+    $('#brand-module').textContent = brand;
+    $('#tabs').innerHTML = (tab === '工作台' ? '' : '<button type="button" class="tab">工作台</button>') + `<button type="button" class="tab active" id="active-tab">${escape(tab)}</button>`;
+    window.scrollTo(0,0);
+  }
+  function openHome() {
+    activate(page,nav,home,'工作台','工作台');
+    load();
+    renderShortcuts();
+    renderTasks();
+    renderAttendance();
+  }
+  function openShortcut(id) {
+    const entry = entries.get(id);
+    if (!entry) return;
+    if (supplemental[id]) {
+      const [primary, navSelector, brand, rail, menu] = supplemental[id];
+      window.wrsOpenSupplementaryView(id,{brand,label:label(entry),rail,menu});
+      activate($('#lj-page'),$(navSelector),$(primary),brand,label(entry));
+      all('[data-lj-view]',$(navSelector)).forEach(button => button.classList.toggle('active',button.dataset.ljView === id));
+      return;
+    }
+    if (connected(entry)) {
+      $(entry.primary).click();
+      if (!entry.secondary) return;
+      const destination = $(entry.secondary);
+      if (destination) { destination.click(); return; }
+    }
+    routePage.innerHTML = `<button class="wb-link" type="button">返回工作台</button><p>${escape(pathFor(entry))}</p><h1>${escape(label(entry))}</h1><p>${statusFor(entry)}</p>`;
+    $('button',routePage).addEventListener('click',() => home.click());
+    activate(routePage,nav,home,entry.path[0] || label(entry),label(entry));
+  }
+
+  home.addEventListener('click',openHome);
+  document.addEventListener('click',event => {
+    if (!event.target.closest('#investment-entry,#safety-entry,#quality-entry')) return;
+    page.classList.add('hidden');
+    routePage.classList.add('hidden');
+    nav.classList.add('hidden');
+    home.classList.remove('active');
+  },true);
+  const generalEntry = all('.global-item').find(button => button.textContent.trim() === '综合管理');
+  generalEntry.id = 'wb-general-entry';
+  generalEntry.addEventListener('click',() => openShortcut('general'));
+  const generalNav = document.createElement('aside');
+  generalNav.id = 'wb-general-nav';
+  generalNav.className = 'module-nav hidden';
+  generalNav.setAttribute('aria-label','综合管理菜单');
+  $('.workspace').before(generalNav);
+  for (const [id,[, navSelector]] of Object.entries(supplemental)) {
+    const entry = entries.get(id);
+    const moduleNav = $(navSelector);
+    let button = all('.module-item',moduleNav).find(item => item.textContent.trim() === label(entry));
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'module-item';
+      button.innerHTML = icon(entry.glyph) + `<span>${escape(label(entry))}</span>`;
+      const fold = $('.fold-control',moduleNav);
+      moduleNav.insertBefore(button,fold);
+    }
+    button.dataset.ljView = id;
+    button.addEventListener('click',event => { event.stopPropagation(); openShortcut(id); });
+  }
+  $('button',nav).addEventListener('click',() => home.click());
+  $('#tabs').addEventListener('click',event => {
+    if (event.target.closest('button')?.textContent.trim() === '工作台') home.click();
+  });
+  page.addEventListener('click',event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.hasAttribute('data-wb-settings')) return settings();
+    if (button.dataset.wbOpen) return openShortcut(button.dataset.wbOpen);
+    if (button.dataset.wbRemove) {
+      save(saved.filter(id => id !== button.dataset.wbRemove));
+      return $('[data-wb-settings]',row).focus();
+    }
+    if (button.dataset.wbTab) { pendingTab = button.dataset.wbTab; renderTasks(); }
+  });
+  function moveShortcut(id,target) {
+    const list = saved.filter(item => item !== id);
+    const index = saved.indexOf(target);
+    list.splice(index,0,id);
+    save(list);
+  }
+  row.addEventListener('keydown',event => {
+    const id = event.target.dataset.wbOpen;
+    if (!id || !event.altKey || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    const destination = saved[saved.indexOf(id) + (event.key === 'ArrowLeft' ? -1 : 1)];
+    if (!destination) return;
+    moveShortcut(id,destination);
+    $(`[data-wb-open="${id}"]`,row).focus();
+  });
+  function dropTarget(event) {
+    const tile = event.target.closest('.wb-tile');
+    return dragged && tile && tile.dataset.wbTile !== dragged ? tile : null;
+  }
+  function clearDrop() { all('.wb-drop',row).forEach(tile => tile.classList.remove('wb-drop')); }
+  row.addEventListener('dragstart',event => {
+    dragged = event.target.closest('[data-wb-tile]')?.dataset.wbTile || '';
+    if (!dragged) return;
+    event.dataTransfer.setData('text/plain',dragged);
+    event.dataTransfer.effectAllowed = 'move';
+  });
+  row.addEventListener('dragover',event => {
+    const tile = dropTarget(event);
+    clearDrop();
+    if (!tile) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    tile.classList.add('wb-drop');
+  });
+  row.addEventListener('drop',event => {
+    const tile = dropTarget(event);
+    clearDrop();
+    if (!tile) return;
+    event.preventDefault();
+    if (tile.dataset.wbTile) moveShortcut(dragged,tile.dataset.wbTile);
+    else save([...saved.filter(id => id !== dragged),dragged]);
+    dragged = '';
+  });
+  row.addEventListener('dragend',() => { dragged = ''; clearDrop(); });
+
+  const frame = $('#lj-frame');
+  const attendanceDate = $('#wb-attendance-date');
+  const attendanceData = $('#wb-attendance-data');
+  function renderAttendance() {
+    if (page.classList.contains('hidden')) return;
+    const records = frame?.contentWindow?.wrsWorkbenchAttendance?.(attendanceDate.value)?.filter(row => row.count > 0) || [];
+    attendanceData.className = records.length ? 'wb-attendance-data' : 'wb-empty';
+    if (!records.length) {
+      attendanceData.textContent = '所选日期暂无在岗记录';
+      return;
+    }
+    const max = Math.max(...records.map(row => row.count));
+    const total = records.reduce((sum,row) => sum + row.count,0);
+    attendanceData.innerHTML = `<p>总在岗人数 <strong>${total}</strong> 人${records.some(row => row.demo) ? '（含演示数据）' : ''}</p>` + records.map(row => `<div class="wb-attendance-row"><span>${escape(row.name)}</span><div class="wb-attendance-track" aria-hidden="true"><span style="width:${row.count / max * 100}%"></span></div><span>${row.count} 人</span></div>`).join('');
+  }
+  attendanceDate.value = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
+  attendanceDate.addEventListener('change',renderAttendance);
+  const taskBody = $('.wb-table tbody',page);
+  const taskHead = $('.wb-table thead',page);
+  const taskCount = $('#wb-count',page);
+  function personalRows(doc) {
+    return all('#personalRows tr',doc).filter(item => item.cells.length >= 5);
+  }
+  function taskButton(item) { return item?.cells[4]?.querySelector('button, a'); }
+  function taskKey(item) {
+    return JSON.stringify([Object.entries(taskButton(item)?.dataset || {}), ...[...item.cells].slice(0,4).map(cell => cell.textContent.trim())]);
+  }
+  function selectTaskTab(doc, tab) { $(`[data-personal-tab="${tab}"]`,doc)?.click(); }
+  function openPersonal(item) {
+    const tab = pendingTab;
+    const doc = frame?.contentDocument;
+    $('#personal-entry').click();
+    if (!doc?.getElementById('personalRows')) {
+      frame?.addEventListener('load',() => selectTaskTab(frame.contentDocument,tab),{once:true});
+      return;
+    }
+    selectTaskTab(doc,tab);
+    if (item) taskButton(personalRows(doc).find(task => taskKey(task) === item))?.click();
+  }
+  $('#wb-more').addEventListener('click',() => openPersonal());
+  function renderTasks() {
+    if (page.classList.contains('hidden')) return;
+    $('#wb-task-title').textContent = tabs.find(([id]) => id === pendingTab)[2];
+    $('#wb-tasks').setAttribute('aria-labelledby',`wb-tab-${pendingTab}`);
+    all('[data-wb-tab]',page).forEach(button => button.setAttribute('aria-selected',String(button.dataset.wbTab === pendingTab)));
+    const notice = pendingTab === 'notice';
+    const labels = notice ? ['通知内容','责任人','所属组织','截止日期','操作'] : ['流程名称','申请人','申请人部门','申请时间','操作'];
+    taskHead.innerHTML = `<tr>${labels.map(title => `<th scope="col">${title}</th>`).join('')}</tr>`;
+    const doc = frame?.contentDocument;
+    if (!doc?.getElementById('personalRows')) {
+      taskCount.textContent = '—';
+      taskBody.innerHTML = '<tr><td colspan="5" class="wb-empty">正在读取个人中心</td></tr>';
+      return;
+    }
+    selectTaskTab(doc,pendingTab);
+    const tasks = personalRows(doc);
+    taskCount.textContent = tasks.length;
+    taskBody.innerHTML = tasks.slice(0,3).map((item,index) => {
+      const values = [...item.cells].slice(0,4).map(cell => cell.textContent.trim());
+      const action = taskButton(item);
+      return `<tr>${values.map(value => `<td>${escape(value)}</td>`).join('')}<td>${action ? `<button class="wb-link" type="button" data-wb-task="${index}">${escape(action.textContent.trim())}</button>` : '—'}</td></tr>`;
+    }).join('') || '<tr><td colspan="5" class="wb-empty">暂无记录</td></tr>';
+    all('[data-wb-task]',taskBody).forEach(button => button.addEventListener('click',() => {
+      const index = Number(button.dataset.wbTask);
+      openPersonal(taskKey(tasks[index]));
+    }));
+  }
+  frame?.addEventListener('load',renderTasks);
+  frame?.addEventListener('load',renderAttendance);
+  document.addEventListener('click',event => {
+    if (event.target.closest('[data-org-kind]')) setTimeout(refreshOrg,0);
+  });
+  window.addEventListener('storage',event => {
+    if (event.key?.startsWith(storagePrefix)) memory.delete(event.key);
+    if (['projectDeclarationRole','projectDeclarationOrg',scope].includes(event.key)) refreshOrg();
+  });
+  function refreshOrg() {
+    if (page.classList.contains('hidden')) return;
+    if (dialog.open) dialog.close();
+    load();
+    renderShortcuts();
+    renderTasks();
+    renderAttendance();
+  }
+  const params = new URLSearchParams(location.search);
+  const deepLink = location.hash.startsWith('#acceptance-archive?') || ['module','page','modal','tree','new'].some(name => params.has(name));
+  if (!deepLink) home.click();
+})();
+</script>
+<!-- WRS_WORKBENCH_END -->
+
 </body>
 </html>
