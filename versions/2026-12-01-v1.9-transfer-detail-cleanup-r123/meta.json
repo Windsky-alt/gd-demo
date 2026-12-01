@@ -1,0 +1,10 @@
+{
+  "version": "1.9",
+  "date": "2026-12-01",
+  "note": "资产移交详情：删除「绑定目录」说明块、「档案系统对接预览」提示条与「同步操作记录」明细，仅保留同步编号等关键信息与批次结果表。",
+  "source": "平台演示-V1.9.html",
+  "htmlFile": "平台演示-V1.9.html",
+  "docx": "",
+  "publishedAt": "2026-12-01 12:16",
+  "revision": "transfer-detail-cleanup-r123"
+}
